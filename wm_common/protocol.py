@@ -1,22 +1,5 @@
 """
 Protocolo de sockets <STX><DATA><ETX><LRC> con handshake ENQ/ACK y cierre EOT.
-
-    Cliente                         Servidor
-    connect ----------------------> accept
-    <ENQ> ------------------------>
-          <------------------------ <ACK>/<NACK>
-    <STX><REQUEST><ETX><LRC> ----->
-          <------------------------ <ACK>/<NACK>
-          <------------------------ <STX><ANSWER><ETX><LRC>
-    <ACK>/<NACK> ----------------->
-    ...(bucle petición/respuesta)...
-    <EOT> <----------------------->  close
-
-LRC = XOR byte a byte de los bytes de DATA.
-DATA = "OPERACION#campo1#campo2#...".
-
-Una vez abierta la sesión, cualquiera de los dos extremos puede actuar como
-"solicitante" (el Monitor pregunta HEALTH al Engine aunque el Engine sea quien conectó).
 """
 import socket
 
@@ -60,7 +43,7 @@ def build_frame(message: str) -> bytes:
 
 
 class Channel:
-    """Envoltorio de un socket con buffer de lectura y timeouts."""
+    """Envoltorio de un socket con buffer de lectura y timeouts"""
 
     def __init__(self, sock, timeout=None):
         self.sock = sock

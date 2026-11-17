@@ -29,7 +29,13 @@ services:
     build: { context: ., dockerfile: ws/Dockerfile.monitor }
     container_name: wm-monitor-1
     depends_on: [central]
-    environment: { WM_CENTRAL: "central:9000", WM_WS_ID: WS-01, WM_WS_LOCATION: "River Park", WM_WS_SECRET: s3cret-1 }
+    environment:
+      {
+        WM_CENTRAL: "central:9000",
+        WM_WS_ID: WS-01,
+        WM_WS_LOCATION: "River Park",
+        WM_WS_SECRET: s3cret-1,
+      }
   engine1:
     build: { context: ., dockerfile: ws/Dockerfile.engine }
     container_name: wm-engine-1
@@ -42,7 +48,13 @@ services:
     build: { context: ., dockerfile: ws/Dockerfile.monitor }
     container_name: wm-monitor-2
     depends_on: [central]
-    environment: { WM_CENTRAL: "central:9000", WM_WS_ID: WS-02, WM_WS_LOCATION: "Central Park", WM_WS_SECRET: s3cret-2 }
+    environment:
+      {
+        WM_CENTRAL: "central:9000",
+        WM_WS_ID: WS-02,
+        WM_WS_LOCATION: "Central Park",
+        WM_WS_SECRET: s3cret-2,
+      }
   engine2:
     build: { context: ., dockerfile: ws/Dockerfile.engine }
     container_name: wm-engine-2

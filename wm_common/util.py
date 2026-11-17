@@ -1,4 +1,4 @@
-"""Utilidades comunes a todos los módulos."""
+"""Utilidades comunes"""
 import os
 import threading
 import time
@@ -29,6 +29,6 @@ def say(tag, msg):
 
 
 def is_stale(message, ttl):
-    """True si el mensaje de Kafka es más viejo que `ttl` segundos (anti-replay tras reinicios)."""
+    """True si el mensaje de Kafka es mas viejo que `ttl` segundos"""
     ts = message.get("ts")
     return isinstance(ts, (int, float)) and (time.time() - ts) > ttl

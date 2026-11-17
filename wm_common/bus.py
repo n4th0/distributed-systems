@@ -1,6 +1,5 @@
 """
-Capa de mensajería. KafkaBus (producción) y MemoryBus (tests sin broker).
-Los mensajes son diccionarios JSON; a todos se les añade el campo `ts`.
+Capa de mensajería. KafkaBus (producción) y MemoryBus (tests sin broker)
 """
 import json
 import queue
@@ -17,7 +16,7 @@ class Bus:
         raise NotImplementedError
 
     def subscribe(self, topics, handler, group_id, from_start=False):
-        """handler(topic, key, dict). Devuelve un Event que se activa al tener partición asignada."""
+        """handler(topic, key, dict) devuelve un event que se activa al tener particion asignada"""
         raise NotImplementedError
 
     def describe(self):
@@ -27,7 +26,7 @@ class Bus:
         pass
 
 
-# ------------------------------------------------------------------ Kafka
+# kafka
 class KafkaBus(Bus):
     def __init__(self, bootstrap, client_id="wm"):
         from confluent_kafka import Producer
@@ -137,9 +136,9 @@ class KafkaBus(Bus):
             pass
 
 
-# ----------------------------------------------------------------- memoria
+# memoria
 class MemoryBus(Bus):
-    """Bus en memoria (un solo proceso). Cada suscripción recibe todos los mensajes de sus topics."""
+    """Bus en memoria (un solo proceso). Cada suscripcion recibe todos los mensajes de sus topics."""
     _shared = {}
 
     @classmethod

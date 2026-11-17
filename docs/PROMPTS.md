@@ -1,9 +1,4 @@
-# Prompts de IA utilizados
-
-El enunciado exige incluir en GitHub los prompts usados con asistentes de IA. Completad esta tabla
-(un renglón por conversación/prompt relevante) y explicad qué hicisteis con el resultado.
-
-| Fecha | Herramienta | Prompt (texto o resumen fiel) | Qué se aprovechó / qué se modificó |
-|---|---|---|---|
-| 2026-10-11 | Claude | Se adjunta el enunciado PDF de la práctica WaterManagement y se pide la implementación completa con archivos y guía de despliegue. | Base del proyecto (CENTRAL, Monitor, Engine, FO, Docker, Railway). Revisado y probado por el grupo: ___ |
-|  |  |  |  |
+*Adjuntado enunciado y código de WM_Central.py, WM_WS_E.py y WM_WS_M.py* "Por favor elabora en html una interfaz que satisfaga los requisitos definidos en el enunciado siguiendo la funcionalidad del código proporcionado"
+*Varios prompts con diferentes ficheros adjuntos* "Dado este código, sin cambiar nada sobre el mismo, añade comentarios para la claridad del código y documenta las principales funcionalidades de los módulos"
+*Tanto para el aprendizaje y comprensión del uso de Railway como AWS* "Tengo un proyecto que quiero hostear a través de Railway/AWS, por favor elabora una guia paso a paso del proceso que debería seguir"
+*Para el desarrollo del protocolo auxiliar, el bus y las utilidades comunes* "Estoy realizando un proyecto mediante sockets y necesito definir un protocolo para le mensajería y el empaquetado. Qué formato recomiendas?"
