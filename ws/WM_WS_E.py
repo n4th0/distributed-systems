@@ -7,7 +7,9 @@ WM_WS_E - Engine de la Watering Station (caudalímetro + electroválvula simulad
   y responde cada segundo a las comprobaciones de salud (OK/KO). El Monitor le indica además si
   CENTRAL está disponible (UP/DOWN) y el Engine lo muestra por consola.
 * Recibe órdenes de CENTRAL por Kafka (START/STOP/BLOCK/UNBLOCK) y envía telemetría
-  (STATUS cada 2 s, TICK cada segundo regando, STARTED, ENDED).
+  (STATUS cada 2 s, TICK cada segundo regando, STARTED, ENDED). TODO el tráfico con CENTRAL va CIFRADO
+  (AES-256-GCM) con la clave simétrica única de esta WS, que le entrega el Monitor tras autenticarse
+  en CENTRAL (ver wm_common/crypto.py). Mensajes sin cifrar, manipulados o de otra WS se descartan.
 * Si el Monitor se cae, el Engine NO corta el riego: sigue cumpliendo las órdenes recibidas, guarda
   lo que va ocurriendo (STARTED/ENDED/START_DENIED) y lo informa a CENTRAL cuando el Monitor vuelve.
 * Menú por teclado (stdin):  s [seg] = regar manualmente | e = finalizar riego |
@@ -29,6 +31,7 @@ import uuid
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, ".."))
 
+from wm_common import crypto                                # noqa: E402
 from wm_common import protocol as proto                    # noqa: E402
 from wm_common import topics as T                          # noqa: E402
 from wm_common.bus import get_bus                          # noqa: E402
@@ -52,6 +55,8 @@ class Engine:
         self.running = True
         self.ws_id = None
         self.token = None
+        self.key = None                  # clave simétrica (bytes) de esta WS, entregada por el Monitor
+        self.bad_msg_warned = 0.0
         self.link_ok = False
         self.subscribed = False
         self.ko = False
@@ -143,7 +148,8 @@ class Engine:
                     self.set_central(False, "(el Monitor no está autenticado en CENTRAL)")
                 raise proto.ProtocolError(f"el Monitor no está listo ({ans})")
             self.ws_id, self.token = parts[1], parts[2]
-            self.say("Identidad recibida del Monitor (validada por CENTRAL)")
+            self._set_key(parts[3] if len(parts) > 3 else "-")
+            self.say("Identidad y clave de cifrado recibidas del Monitor (validadas por CENTRAL)")
             self._ensure_subscribed()
             self.link_ok = True
             self._flush_pending()
@@ -154,6 +160,8 @@ class Engine:
                 if p[0] == "HEALTH":
                     if len(p) > 2 and p[2] != "-":
                         self.token = p[2]          # CENTRAL pudo haber renovado el token
+                    if len(p) > 4:
+                        self._set_key(p[4])        # nueva clave tras reautenticar / "-" si CENTRAL la revocó
                     if len(p) > 3 and p[3] in ("UP", "DOWN"):
                         self.set_central(p[3] == "UP", "(informado por el Monitor)")
                     proto.send_answer(ch, "KO" if self.ko else "OK")
@@ -161,6 +169,22 @@ class Engine:
                     proto.send_answer(ch, "ERR#UNKNOWN_OP")
         finally:
             ch.close()
+
+    def _set_key(self, text):
+        if text in ("", "-"):
+            if self.key is not None:
+                self.key = None
+                self.say("CLAVE DE CIFRADO REVOCADA: sin clave no se puede hablar con CENTRAL hasta que el Monitor se reautentique")
+            return
+        try:
+            new = crypto.key_from_str(text)
+        except crypto.CryptoError as e:
+            self.say(f"Clave recibida no válida: {e}")
+            return
+        if new != self.key:
+            if self.key is not None:
+                self.say("Nueva clave de cifrado instalada (rotación)")
+            self.key = new
 
     def _ensure_subscribed(self):
         if self.subscribed:
@@ -176,14 +200,14 @@ class Engine:
     def _tele(self, type_, **kw):
         if not self.ws_id:
             return
-        if not self.link_ok:
-            # Sin Monitor no hay token de sesión válido: lo importante se guarda y se informa al reconectar
+        if not self.link_ok or not self.key:
+            # Sin Monitor (token) o sin clave no se puede hablar con CENTRAL: lo importante se guarda y se informa al reconectar
             if type_ in OFFLINE_TYPES:
                 with self.lock:
                     self.pending.append({"type": type_, "at": time.time(), **kw})
             return
-        self.bus.publish(T.WS_TELEMETRY, self.ws_id,
-                         {"type": type_, "ws_id": self.ws_id, "token": self.token, **kw})
+        msg = {"type": type_, "ws_id": self.ws_id, "token": self.token, **kw}
+        self.bus.publish(T.WS_TELEMETRY, self.ws_id, crypto.encrypt_json(self.key, self.ws_id, msg, crypto.W2C))
 
     def _flush_pending(self):
         """Informa a CENTRAL (con el token nuevo que acaba de dar el Monitor) de lo ocurrido sin enlace."""
@@ -211,8 +235,20 @@ class Engine:
             time.sleep(2)
 
     # ------------------------------------------------------------------ órdenes de CENTRAL
-    def _on_command(self, topic, key, m):
-        if m.get("ws_id") != self.ws_id or is_stale(m, self.ttl):
+    def _on_command(self, topic, key, env_):
+        if env_.get("ws_id") != self.ws_id:
+            return
+        k = self.key
+        if not k:
+            return                                  # sin clave no se puede leer nada (revocada / sin autenticar)
+        try:
+            m = crypto.decrypt_json(k, env_, crypto.C2W)
+        except crypto.CryptoError as e:
+            if time.time() - self.bad_msg_warned > 15:
+                self.bad_msg_warned = time.time()
+                self.say(f"!!! Mensaje de CENTRAL DESCARTADO: {e} (sin cifrar, manipulado o con otra clave) !!!")
+            return
+        if is_stale(m, self.ttl):
             return
         self.set_central(True, "(orden recibida por Kafka)")
         cmd = m.get("cmd")
@@ -288,8 +324,8 @@ class Engine:
 
     # ------------------------------------------------------------------ acciones locales (menú)
     def manual_start(self, seconds=None):
-        if not (self.ws_id and self.link_ok):
-            self.say("Sin identidad/enlace con el Monitor: no se puede solicitar riego")
+        if not (self.ws_id and self.link_ok and self.key):
+            self.say("Sin identidad/clave/enlace con el Monitor: no se puede solicitar riego")
             return
         if self.central_ok is False:
             self.say("CENTRAL está caído: la petición puede no ser atendida")

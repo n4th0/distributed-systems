@@ -1,0 +1,5 @@
+{
+  "_comment": "ws_id -> ciudad[,PAIS]. Se recarga sola al guardar. Si una WS no aparece se usa su localización del Registry.",
+  "WS-01": "Alicante,ES",
+  "WS-02": "Valencia,ES"
+}

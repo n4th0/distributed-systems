@@ -2,3 +2,4 @@
 *Varios prompts con diferentes ficheros adjuntos* "Dado este código, sin cambiar nada sobre el mismo, añade comentarios para la claridad del código y documenta las principales funcionalidades de los módulos"
 *Tanto para el aprendizaje y comprensión del uso de Railway como AWS* "Tengo un proyecto que quiero hostear a través de Railway/AWS, por favor elabora una guia paso a paso del proceso que debería seguir"
 *Para el desarrollo del protocolo auxiliar, el bus y las utilidades comunes* "Estoy realizando un proyecto mediante sockets y necesito definir un protocolo para le mensajería y el empaquetado. Qué formato recomiendas?"
+*Release 2 (enunciado + código de la Release 1 adjuntos)* "Haz las modificaciones necesarias para la Release 2 (Registry, WM_W, API_Central, Front, cifrado, auditoría), dame los módulos nuevos y los ya listos para la entrega, y un tutorial de despliegue en AWS"

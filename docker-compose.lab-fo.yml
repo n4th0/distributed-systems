@@ -1,15 +1,16 @@
-# PC LAB 1 — operarios de campo. Configurar valores en .env (ver .env.example)
+# PC LAB 1 — operarios de campo (WM_FO). Configurar valores en .env (ver .env.lab.example)
 #   docker compose -f docker-compose.lab-fo.yml --env-file .env build
 #   docker compose -f docker-compose.lab-fo.yml --env-file .env run --rm fo1     (menú interactivo, o:)
 #   docker compose -f docker-compose.lab-fo.yml --env-file .env run --rm fo1 python WM_FO.py --file services/fo1.csv --no-menu
+# WM_HOST_IP = IP real del PC del laboratorio (dentro de Docker no se puede descubrir): se audita en CENTRAL.
 services:
   fo1:
     build: { context: ., dockerfile: fo/Dockerfile }
     stdin_open: true
     tty: true
-    environment: { KAFKA_BROKER: "${KAFKA_PUBLIC_ADDR}", WM_OPERATOR_ID: FO-01 }
+    environment: { KAFKA_BROKER: "${CLOUD_HOST}:9094", WM_OPERATOR_ID: FO-01, WM_HOST_IP: "${LAB_HOST_IP:-}" }
   fo2:
     build: { context: ., dockerfile: fo/Dockerfile }
     stdin_open: true
     tty: true
-    environment: { KAFKA_BROKER: "${KAFKA_PUBLIC_ADDR}", WM_OPERATOR_ID: FO-02 }
+    environment: { KAFKA_BROKER: "${CLOUD_HOST}:9094", WM_OPERATOR_ID: FO-02, WM_HOST_IP: "${LAB_HOST_IP:-}" }

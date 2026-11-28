@@ -32,3 +32,23 @@ def is_stale(message, ttl):
     """True si el mensaje de Kafka es mas viejo que `ttl` segundos"""
     ts = message.get("ts")
     return isinstance(ts, (int, float)) and (time.time() - ts) > ttl
+
+
+def truthy(value, default=False):
+    if value is None:
+        return default
+    return str(value).strip().lower() in ("1", "true", "yes", "si", "sí", "on")
+
+
+def local_ip():
+    """IP de salida de esta máquina (sin enviar tráfico). Dentro de Docker es la del contenedor:
+    define WM_HOST_IP con la IP del PC del laboratorio si quieres auditarla."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("203.0.113.1", 9))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()

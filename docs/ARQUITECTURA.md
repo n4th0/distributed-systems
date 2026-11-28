@@ -18,8 +18,8 @@ Trama `<STX><DATA><ETX><LRC>`; `LRC = XOR(bytes de DATA)`; handshake `<ENQ>/<ACK
 
 | Petición | Respuesta | Significado |
 |---|---|---|
-| `REG#ws_id#ubicación#secreto` | `REG_OK#token` · `REG_KO#BAD_CREDENTIALS / ALREADY_CONNECTED / UNKNOWN_WS / BAD_FORMAT` | Alta (1.ª vez) o autenticación. El secreto se guarda con PBKDF2+sal. El `token` identifica la sesión. |
-| `HB#ws_id#token` | `HB_OK` · `KO#REAUTH` | Latido cada 2 s. Sin latidos 10 s ⇒ DESCONECTADA. |
+| `REG#ws_id#secreto` | `REG_OK#token#clave` · `REG_KO#BAD_CREDENTIALS / ALREADY_CONNECTED / UNKNOWN_WS / TOO_MANY_ATTEMPTS / BAD_FORMAT` | **Release 2**: autenticación (sobre TLS) con el secreto que emitió WM_Registry; el alta ya no se hace aquí. `token` identifica la sesión y `clave` es la clave simétrica AES-256 única de la WS. |
+| `HB#ws_id#token` | `HB_OK` · `KO#REAUTH` · `KO#REVOKED` | Latido cada 2 s. Sin latidos 10 s ⇒ DESCONECTADA. |
 | `LEAK#ws_id#token` | `OK` | Avería (fuga) detectada. |
 | `FIX#ws_id#token` | `OK` | Avería resuelta. |
 
@@ -27,8 +27,8 @@ Trama `<STX><DATA><ETX><LRC>`; `LRC = XOR(bytes de DATA)`; handshake `<ENQ>/<ACK
 
 | Petición | Respuesta |
 |---|---|
-| Engine→Monitor `HELLO#WM_WS_E` | `HELLO_OK#ws_id#token` (identidad validada por CENTRAL) · `HELLO_KO#NOT_REGISTERED` |
-| Monitor→Engine `HEALTH#ws_id#token` (cada 1 s) | `OK` · `KO` (o silencio ⇒ avería) |
+| Engine→Monitor `HELLO#WM_WS_E` | `HELLO_OK#ws_id#token#clave` (identidad y clave validadas por CENTRAL) · `HELLO_KO#NOT_REGISTERED` |
+| Monitor→Engine `HEALTH#ws_id#token#central#clave` (cada 1 s) | `OK` · `KO` (o silencio ⇒ avería) |
 
 ## 3. Topics de Kafka (mensajes JSON con `ts`)
 
@@ -36,8 +36,8 @@ Trama `<STX><DATA><ETX><LRC>`; `LRC = XOR(bytes de DATA)`; handshake `<ENQ>/<ACK
 |---|---|---|---|
 | `wm.fo.requests` | FO → CENTRAL | operator_id | `{req_id, operator_id, ws_id, duration_s}` |
 | `wm.fo.events` | CENTRAL → FO | operator_id | `INFO`, `ACCEPTED`, `DENIED`, `TICK`, `ALERT`, `SUMMARY` (cada FO filtra por su operator_id) |
-| `wm.ws.commands` | CENTRAL → Engine | ws_id | `START{req_id,operator_id,duration_s}`, `STOP{reason}`, `BLOCK`, `UNBLOCK` |
-| `wm.ws.telemetry` | Engine → CENTRAL | ws_id | `STATUS`(2 s), `TICK`(1 s regando), `STARTED`, `START_DENIED`, `ENDED`, `START_REQ`(riego manual); todos con `token` |
+| `wm.ws.commands` | CENTRAL → Engine | ws_id | **cifrado** `{ws_id, enc}`; contenido: `START{req_id,operator_id,duration_s}`, `STOP{reason}`, `BLOCK`, `UNBLOCK` |
+| `wm.ws.telemetry` | Engine → CENTRAL | ws_id | **cifrado** `{ws_id, enc}`; contenido: `STATUS`(2 s), `TICK`(1 s regando), `STARTED`, `START_DENIED`, `ENDED`, `START_REQ`(riego manual); todos con `token` |
 | `wm.ws.status` | CENTRAL → todos | ws_id | `{state, location, flow_lpm, volume_l, operator_id}` (los FO ven todas las WS) |
 
 ## 4. Estados de una WS (derivados, sin carreras)
@@ -73,11 +73,22 @@ siempre prevalecen y no hay secuencias de eventos que dejen un estado incoherent
   (re-envía `BLOCK/UNBLOCK` si el estado reportado por el Engine difiere del de la BD).
 * **Concurrencia**: un `RLock` protege el estado de CENTRAL; un hilo por conexión de socket; un hilo consumidor Kafka; temporizadores para timeouts.
 
-## 7. Seguridad
+## 7. Seguridad (Release 2)
 
-* Autenticación de WS: secreto por estación (hash PBKDF2-SHA256 con sal, comparación en tiempo constante) + token de sesión aleatorio.
-  La telemetría Kafka sin token válido se rechaza y se registra.
-* Operarios: solo los dados de alta en la tabla `operators` pueden solicitar riegos.
-* Panel web protegido con HTTP Basic (`PANEL_USER` / `PANEL_PASSWORD`) sobre HTTPS de Railway.
-* **Límites conocidos (mejoras posibles):** Kafka y los sockets viajan en claro por el TCP Proxy (se podría añadir TLS/SASL);
-  el alta automática de WS (`WM_ALLOW_SELF_REGISTRATION=true`) se puede desactivar para entornos reales.
+| Pilar | Implementación |
+|---|---|
+| Canal cifrado WS ⇄ Registry | HTTPS (TLS ≥ 1.2) con certificado autofirmado que el cliente verifica (`scripts/gen_certs.sh`) |
+| Autenticación segura | Solo se autentican las WS dadas de alta en **WM_Registry** (secreto aleatorio, hash PBKDF2 en BD). Socket de CENTRAL sobre **TLS**: el secreto no viaja en claro. Bloqueo de 30 s tras 5 fallos. Token de sesión por conexión |
+| Cifrado simétrico | **AES-256-GCM** en todo el canal Kafka CENTRAL ⇄ Engine. Clave única por WS, nueva en cada autenticación. AAD `ws_id\|dirección` (no se redirigen ni reflejan mensajes) y `ts` dentro del cifrado (anti-replay por TTL). Los mensajes sin cifrar o con otra clave se descartan y auditan. Justificación: AEAD → confidencialidad + integridad frente a MITM |
+| Revocación | "Restaurar claves": CENTRAL borra la clave, la WS queda Fuera de Servicio y su Monitor debe reautenticarse con la opción de menú |
+| Auditoría | Tabla `audit` y `audit.log` (JSON Lines): fecha/hora, actor, IP, acción, resultado, parámetros (AUTH, KEYS_RESET, WATERING_*, WEATHER_*, LEAK, BLOCK, MSG_REJECTED, STATION_*, API_ACCESS…) |
+| API_Central | HTTPS; claves por rol `read` / `weather` / `admin`. El Front inyecta la de lectura en el servidor; las órdenes y la auditoría exigen la de administrador |
+
+## 8. Componentes nuevos de la Release 2
+
+* **WM_Registry** (`registry/`): `POST/GET/PUT/DELETE /api/v1/stations`. Comparte la BD SQLite con CENTRAL (mismo host); CENTRAL sincroniza altas y bajas cada 5 s.
+* **API_Central** (`central/api_central.py`): estado, estaciones, operarios, riegos, clima, restaurar claves, auditoría y eventos.
+* **WM_W** (`weather/`): OpenWeather cada 4 s (respetando el límite gratuito); alerta si T < 0 ºC o lluvia/nieve/tormenta. Con alerta, el riego en curso termina y la WS pasa a Fuera de Servicio; al cancelarla se restaura.
+* **Front** (`front/`, Node.js): dashboard público; proxy hacia API_Central.
+
+**Límites conocidos:** Kafka sin SSL/SASL/ACL propios (el contenido va cifrado a nivel de aplicación); la identificación por certificado de cliente (opcional) no se ha implementado.

@@ -1,0 +1,56 @@
+# CLOUD (AWS EC2): Kafka + CENTRAL (+API_Central) + WM_Registry + Front, con la BD SQLite compartida.
+#   cp .env.cloud.example .env   (editar)  ->  scripts/gen_certs.sh <IP pública>
+#   docker compose -f docker-compose.aws.yml --env-file .env up -d --build
+# Puertos a abrir en el Security Group: 80 (Front), 8443 (API_Central), 8444 (Registry), 9000 (sockets TLS), 9094 (Kafka)
+# IMPORTANTE: central y registry comparten el volumen `db` (SQLite en modo WAL): deben ejecutarse en el MISMO host.
+services:
+  kafka:
+    build: { context: ., dockerfile: kafka/Dockerfile }
+    container_name: wm-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_INTERNAL_HOST: kafka                  # nombre del servicio: lo usa CENTRAL por la red privada de Docker
+      KAFKA_EXTERNAL_HOST: ${PUBLIC_HOST}         # lo que anuncia a los PC del laboratorio (FO y Engines)
+      KAFKA_EXTERNAL_PORT: "9094"
+    ports: ["9094:9094"]
+    volumes: ["kafka-data:/tmp/kraft-combined-logs"]
+
+  central:
+    build: { context: ., dockerfile: central/Dockerfile }
+    container_name: wm-central
+    restart: unless-stopped
+    depends_on: [kafka]
+    environment:
+      KAFKA_BROKER: kafka:9092
+      WM_OPERATORS: ${WM_OPERATORS:-FO-01,FO-02,FO-03,FO-04}
+      API_ADMIN_KEY: ${API_ADMIN_KEY}
+      API_READ_KEY: ${API_READ_KEY}
+      API_WEATHER_KEY: ${API_WEATHER_KEY}
+    ports: ["9000:9000", "8443:8443"]
+    volumes: ["db:/data", "./certs:/certs:ro"]
+
+  registry:
+    build: { context: ., dockerfile: registry/Dockerfile }
+    container_name: wm-registry
+    restart: unless-stopped
+    environment:
+      REGISTRY_ENROLL_TOKEN: ${REGISTRY_ENROLL_TOKEN}
+      REGISTRY_ADMIN_TOKEN: ${REGISTRY_ADMIN_TOKEN}
+    ports: ["8444:8444"]
+    volumes: ["db:/data", "./certs:/certs:ro"]
+
+  front:
+    build: { context: ./front }
+    container_name: wm-front
+    restart: unless-stopped
+    depends_on: [central]
+    environment:
+      API_CENTRAL_URL: https://central:8443
+      API_READ_KEY: ${API_READ_KEY}
+      WM_CA_CERT: /certs/server.crt
+    ports: ["80:3000"]
+    volumes: ["./certs:/certs:ro"]
+
+volumes:
+  db:
+  kafka-data:

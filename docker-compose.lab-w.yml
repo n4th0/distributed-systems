@@ -1,0 +1,19 @@
+# PC LAB 1 — oficina meteorológica (WM_W). Necesita la API key gratuita de OpenWeather y la clave `weather` de API_Central.
+#   docker compose -f docker-compose.lab-w.yml --env-file .env up --build -d
+#   docker attach wm-weather        (menú: list | set WS-01 Oymyakon | unset WS-01 | temp WS-01 -5 | temp WS-01 off)
+services:
+  weather:
+    build: { context: ., dockerfile: weather/Dockerfile }
+    container_name: wm-weather
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    environment:
+      API_CENTRAL_URL: https://${CLOUD_HOST}:8443
+      API_WEATHER_KEY: ${API_WEATHER_KEY}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+      WM_CA_CERT: /certs/server.crt
+      WM_POLL_SECONDS: "4"
+    volumes:
+      - ./certs:/certs:ro
+      - ./weather/cities.json:/app/cities.json      # editable en caliente desde el host

@@ -1,8 +1,11 @@
-# Build context = raíz del repositorio. El Monitor solo usa sockets (sin dependencias externas).
+# Build context = raíz del repositorio. Usar con stdin/tty para el menú (alta/baja/autenticar).
 FROM python:3.11-slim-bookworm
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
+COPY ws/requirements-monitor.txt .
+RUN pip install --no-cache-dir -r requirements-monitor.txt
 COPY wm_common ./wm_common
 COPY ws/WM_WS_M.py .
+ENV WM_CRED_DIR=/data
 EXPOSE 7001
 CMD ["python", "WM_WS_M.py"]

@@ -20,6 +20,8 @@ import WM_Central                                # noqa: E402
 import WM_WS_M                                   # noqa: E402
 import WM_WS_E                                   # noqa: E402
 import WM_FO                                     # noqa: E402
+from wm_common import crypto                     # noqa: E402
+from wm_common import topics as T                # noqa: E402
 
 
 def wait_for(cond, timeout=10.0, step=0.05):
@@ -78,10 +80,14 @@ class SystemTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.central = WM_Central.Central(os.path.join(self.tmp, "c.db"), self.bus, hb_timeout=3,
                                           default_duration=3, operators=["FO-01", "FO-02"])
-        self.central.start(0)
+        self.central.start(0)                         # sockets sin TLS aquí: el TLS se prueba en test_release2.py
         cport = self.central.socket_port
         self.eport = free_port()
-        self.monitor = WM_WS_M.Monitor("WS-01", "River Park", "pw", ("127.0.0.1", cport), self.eport)
+        # Release 2: la estación debe estar dada de alta (lo hace WM_Registry escribiendo en la BD compartida)
+        self.central.db.create_ws("WS-01", "River Park", "pw")
+        self.monitor = WM_WS_M.Monitor("WS-01", "River Park", ("127.0.0.1", cport), self.eport,
+                                       tls=False, cred_dir=self.tmp)
+        self.monitor.secret = "pw"                    # credencial emitida por el Registry
         self.monitor.start()
         self.engine = WM_WS_E.Engine(self.bus, ("127.0.0.1", self.eport), base_flow=12, grace=0)
         self.engine.start()
@@ -127,19 +133,21 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(out["a"], "SUMMARY")
 
     def test_leak_during_watering_and_recovery(self):
+        # Una fuga PAUSA el riego (el operario recibe PAUSED); al repararla se reanuda lo que faltaba y termina.
         out = {}
-        t = threading.Thread(target=lambda: out.update(a=self.fo.request_watering("WS-01", 20, timeout=20)))
+        t = threading.Thread(target=lambda: out.update(a=self.fo.request_watering("WS-01", 5, timeout=40)))
         t.start()
         self.assertTrue(wait_for(lambda: self.state() == WM_Central.WATERING))
         time.sleep(1.5)
         self.engine.toggle_ko()                       # simula fuga
         self.assertTrue(wait_for(lambda: self.state() == WM_Central.LEAK, 8))
-        t.join(15)
-        self.assertEqual(out.get("a"), "SUMMARY")     # el riego termina inmediatamente
-        self.assertEqual(self.central.db.list_waterings(1)[0]["end_reason"], "LEAK")
+        self.assertIsNotNone(self.st.paused)          # riego interrumpido, pendiente de reanudar
         # con fuga no se permite regar
         self.assertEqual(self.fo.request_watering("WS-01", 2, timeout=5), "DENIED")
         self.engine.toggle_ko()                       # reparada
+        self.assertTrue(wait_for(lambda: self.state() in (WM_Central.WATERING, WM_Central.AVAILABLE), 10))
+        t.join(35)
+        self.assertEqual(out.get("a"), "SUMMARY")     # se reanudó y completó
         self.assertTrue(wait_for(lambda: self.state() == WM_Central.AVAILABLE, 8))
 
     def test_block_and_activate_from_central(self):
@@ -170,8 +178,47 @@ class SystemTests(unittest.TestCase):
         s = socket.create_connection(("127.0.0.1", self.central.socket_port), timeout=3)
         ch = proto.Channel(s, 3)
         proto.client_handshake(ch)
-        self.assertEqual(proto.request(ch, "REG#WS-01#Hack#wrong"), "REG_KO#BAD_CREDENTIALS")
+        self.assertEqual(proto.request(ch, "REG#WS-01#wrong"), "REG_KO#BAD_CREDENTIALS")
         ch.close()
+
+    def test_unregistered_station_is_denied(self):
+        s = socket.create_connection(("127.0.0.1", self.central.socket_port), timeout=3)
+        ch = proto.Channel(s, 3)
+        proto.client_handshake(ch)
+        self.assertEqual(proto.request(ch, "REG#WS-55#whatever"), "REG_KO#UNKNOWN_WS")   # sin alta no hay autenticación
+        ch.close()
+        self.assertNotIn("WS-55", self.central.stations)
+
+    def test_kafka_traffic_is_encrypted_with_per_station_key(self):
+        seen = []
+        self.bus.subscribe([T.WS_COMMANDS, T.WS_TELEMETRY], lambda t, k, v: seen.append(v), "sniffer")
+        self.assertEqual(self.fo.request_watering("WS-01", 2, timeout=15), "SUMMARY")
+        self.assertTrue(seen)
+        self.assertTrue(all(set(v) <= {"ws_id", "enc", "ts"} for v in seen))
+        self.assertEqual(self.engine.key, self.st.key)
+
+    def test_forged_unencrypted_telemetry_is_rejected(self):
+        self.bus.publish(T.WS_TELEMETRY, "WS-01", {"type": "ENDED", "ws_id": "WS-01", "req_id": "x", "token": self.st.token})
+        self.assertTrue(wait_for(lambda: self.central.db.recent_audit(10, action="MSG_REJECTED"), 5))
+
+    def test_weather_alert_blocks_and_clears(self):
+        self.central.set_weather("WS-01", {"alert": True, "city": "X", "temp_c": -3, "reason": "helada"})
+        self.assertEqual(self.state(), WM_Central.OOS)
+        self.assertTrue(wait_for(lambda: self.engine.blocked))
+        self.assertEqual(self.fo.request_watering("WS-01", 2, timeout=5), "DENIED")
+        self.central.set_weather("WS-01", {"alert": False, "city": "X", "temp_c": 10})
+        self.assertTrue(wait_for(lambda: self.state() == WM_Central.AVAILABLE and not self.engine.blocked, 8))
+
+    def test_reset_keys_requires_manual_reauthentication(self):
+        old = self.st.key
+        ok, _ = self.central.reset_keys("WS-01")
+        self.assertTrue(ok)
+        self.assertEqual(self.state(), WM_Central.OOS)
+        self.assertTrue(wait_for(lambda: self.monitor.auth_block_reason is not None, 8))
+        self.assertFalse(self.monitor.auth_enabled.is_set())          # no reconecta solo
+        self.monitor.authenticate()                                   # opción de menú
+        self.assertTrue(wait_for(lambda: self.st.key and self.st.key != old and not self.st.keys_revoked, 8))
+        self.assertTrue(wait_for(lambda: self.state() == WM_Central.AVAILABLE, 12))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Capa de persistencia de CENTRAL (SQLite)."""
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -42,6 +43,17 @@ CREATE TABLE IF NOT EXISTS events(
     source TEXT,
     message TEXT
 );
+CREATE TABLE IF NOT EXISTS audit(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,          -- fecha y hora del evento
+    level TEXT,
+    actor TEXT,                -- quién: WS-01, FO-02, CENTRAL, WM_W, admin ...
+    actor_ip TEXT,             -- desde dónde: IP de la WS / del operario / del cliente de la API
+    action TEXT NOT NULL,      -- qué: AUTH, KEYS_RESET, WATERING_REQUEST, WEATHER_ALERT, ...
+    outcome TEXT,              -- OK, FAIL, DENIED, ...
+    params TEXT                -- JSON con parámetros / descripción del evento
+);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
 """
 
 
@@ -58,6 +70,7 @@ class CentralDB:
         self.lock = threading.Lock()
         with self.lock:
             self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA busy_timeout=5000")   # la BD la comparten CENTRAL y WM_Registry
             self.conn.executescript(SCHEMA)
             self._migrate()
 
@@ -112,6 +125,13 @@ class CentralDB:
     def verify_secret(row, secret):
         return hmac.compare_digest(hash_secret(secret, row["salt"]), row["secret_hash"])
 
+    def set_secret(self, ws_id, secret):
+        salt = secrets.token_hex(8)
+        self._run("UPDATE ws SET secret_hash=?, salt=? WHERE id=?", (hash_secret(secret, salt), salt, ws_id))
+
+    def delete_ws(self, ws_id):
+        self._run("DELETE FROM ws WHERE id=?", (ws_id,))
+
     def update_location(self, ws_id, location):
         self._run("UPDATE ws SET location=? WHERE id=?", (location, ws_id))
 
@@ -149,3 +169,32 @@ class CentralDB:
     def recent_events(self, limit=100):
         rows = self._run("SELECT ts, level, source, message FROM events ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in reversed(rows)]
+
+    # ---- auditoría estructurada
+    def add_audit(self, ts, level, actor, actor_ip, action, outcome, params):
+        self._run("INSERT INTO audit(ts, level, actor, actor_ip, action, outcome, params) VALUES(?,?,?,?,?,?,?)",
+                  (ts, level, actor, actor_ip, action, outcome, json.dumps(params or {}, ensure_ascii=False)))
+        self._run("DELETE FROM audit WHERE id < (SELECT MAX(id) FROM audit) - 20000")
+
+    def recent_audit(self, limit=100, action=None, actor=None):
+        sql, args = "SELECT * FROM audit", []
+        cond = []
+        if action:
+            cond.append("action=?")
+            args.append(action)
+        if actor:
+            cond.append("actor=?")
+            args.append(actor)
+        if cond:
+            sql += " WHERE " + " AND ".join(cond)
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(max(1, min(int(limit), 1000)))
+        out = []
+        for r in self._run(sql, args):
+            d = dict(r)
+            try:
+                d["params"] = json.loads(d["params"] or "{}")
+            except ValueError:
+                pass
+            out.append(d)
+        return out

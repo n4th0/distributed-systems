@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(_HERE, ".."))
 
 from wm_common import topics as T
 from wm_common.bus import get_bus
-from wm_common.util import env, is_stale, say
+from wm_common.util import env, is_stale, local_ip, say
 
 IDLE_TIMEOUT = 30.0         # s sin ninguna noticia de CENTRAL para dar por perdida una petición
 SUSPENDED_TIMEOUT = 1800.0  # s máx. de espera con el riego interrumpido (fuga) o la WS sin Monitor
@@ -128,7 +128,8 @@ class FieldOperator:
             self.pending[req_id] = entry
         self.say(f"Solicitando riego {req_id}: {ws_id} durante {duration} s ...")
         self.bus.publish(T.FO_REQUESTS, self.op,
-                         {"req_id": req_id, "operator_id": self.op, "ws_id": ws_id, "duration_s": duration})
+                         {"req_id": req_id, "operator_id": self.op, "ws_id": ws_id, "duration_s": duration,
+                          "ip": env("WM_HOST_IP") or local_ip()})   # IP de origen: la audita CENTRAL
         # Espera activa: el plazo se renueva con cada mensaje de CENTRAL y se congela mientras el riego esté
         # interrumpido por una fuga (se reanudará) o la estación sin Monitor (informará al volver).
         started = time.time()

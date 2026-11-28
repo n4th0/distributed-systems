@@ -1,16 +1,30 @@
-# PC LAB 2 — estaciones de riego (Monitor + Engine). Configurar valores en .env (ver .env.example)
+# PC LAB 2 — estaciones de riego (Monitor + Engine). Copiar certs/server.crt del servidor a ./certs/
+#   cp .env.lab.example .env  (editar)
 #   docker compose -f docker-compose.lab-ws.yml --env-file .env up --build -d
-#   docker attach wm-engine-1        (menú del Engine; salir sin parar: Ctrl+P, Ctrl+Q)
+#   docker attach wm-monitor-1     (menú del Monitor: alta en Registry / autenticar / baja; salir sin parar: Ctrl+P, Ctrl+Q)
+#   docker attach wm-engine-1      (menú del Engine)
+x-monitor: &monitor
+  build: { context: ., dockerfile: ws/Dockerfile.monitor }
+  restart: unless-stopped
+  stdin_open: true
+  tty: true
+  environment: &monitor-env
+    WM_CENTRAL: ${CLOUD_HOST}:9000
+    WM_REGISTRY_URL: https://${CLOUD_HOST}:8444
+    WM_CA_CERT: /certs/server.crt
+    WM_ENROLL_TOKEN: ${REGISTRY_ENROLL_TOKEN}
+    WM_AUTO_REGISTER: ${WM_AUTO_REGISTER:-true}
+  volumes: ["./certs:/certs:ro"]
+
 services:
   monitor1:
-    build: { context: ., dockerfile: ws/Dockerfile.monitor }
+    <<: *monitor
     container_name: wm-monitor-1
-    restart: unless-stopped
     environment:
-      WM_CENTRAL: ${CENTRAL_SOCKET_ADDR}
+      <<: *monitor-env
       WM_WS_ID: WS-01
-      WM_WS_LOCATION: "River Park"
-      WM_WS_SECRET: ${WS01_SECRET:-s3cret-1}
+      WM_WS_LOCATION: "Alicante,ES"
+    volumes: ["./certs:/certs:ro", "monitor1-data:/data"]
   engine1:
     build: { context: ., dockerfile: ws/Dockerfile.engine }
     container_name: wm-engine-1
@@ -18,17 +32,16 @@ services:
     depends_on: [monitor1]
     stdin_open: true
     tty: true
-    environment: { KAFKA_BROKER: "${KAFKA_PUBLIC_ADDR}", WM_MONITOR: "monitor1:7001" }
+    environment: { KAFKA_BROKER: "${CLOUD_HOST}:9094", WM_MONITOR: "monitor1:7001" }
 
   monitor2:
-    build: { context: ., dockerfile: ws/Dockerfile.monitor }
+    <<: *monitor
     container_name: wm-monitor-2
-    restart: unless-stopped
     environment:
-      WM_CENTRAL: ${CENTRAL_SOCKET_ADDR}
+      <<: *monitor-env
       WM_WS_ID: WS-02
-      WM_WS_LOCATION: "Central Park"
-      WM_WS_SECRET: ${WS02_SECRET:-s3cret-2}
+      WM_WS_LOCATION: "Valencia,ES"
+    volumes: ["./certs:/certs:ro", "monitor2-data:/data"]
   engine2:
     build: { context: ., dockerfile: ws/Dockerfile.engine }
     container_name: wm-engine-2
@@ -36,4 +49,8 @@ services:
     depends_on: [monitor2]
     stdin_open: true
     tty: true
-    environment: { KAFKA_BROKER: "${KAFKA_PUBLIC_ADDR}", WM_MONITOR: "monitor2:7001" }
+    environment: { KAFKA_BROKER: "${CLOUD_HOST}:9094", WM_MONITOR: "monitor2:7001" }
+
+volumes:
+  monitor1-data:
+  monitor2-data:
