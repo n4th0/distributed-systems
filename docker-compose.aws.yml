@@ -9,8 +9,8 @@ services:
     container_name: wm-kafka
     restart: unless-stopped
     environment:
-      KAFKA_INTERNAL_HOST: kafka                  # nombre del servicio: lo usa CENTRAL por la red privada de Docker
-      KAFKA_EXTERNAL_HOST: ${PUBLIC_HOST}         # lo que anuncia a los PC del laboratorio (FO y Engines)
+      KAFKA_INTERNAL_HOST: kafka # nombre del servicio: lo usa CENTRAL por la red privada de Docker
+      KAFKA_EXTERNAL_HOST: ${PUBLIC_HOST} # lo que anuncia a los PC del laboratorio (FO y Engines)
       KAFKA_EXTERNAL_PORT: "9094"
     ports: ["9094:9094"]
     volumes: ["kafka-data:/tmp/kraft-combined-logs"]

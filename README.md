@@ -58,6 +58,7 @@ docker network create wm-lab
 
 docker build -t wm-monitor -f ws/Dockerfile.monitor .
 docker build -t wm-engine -f ws/Dockerfile.engine .
+docker network create wm-lab
 
 # 1
 
